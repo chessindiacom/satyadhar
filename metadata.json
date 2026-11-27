@@ -1,0 +1,6 @@
+{
+  "name": "Satyadhar",
+  "description": "Shuddh Aahar, Daily Yoga, Swasth Bharat — 100% free Indian public health companion with multilingual food truth scanner, step tracker, BMI planner, lab safety reports, and animated yoga studio.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
