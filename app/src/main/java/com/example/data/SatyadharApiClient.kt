@@ -8,13 +8,19 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Multi-Account Zero-Cost HTTP Client for Google Apps Script Web Apps & Open Food Facts.
- * - Uses Content-Type: text/plain;charset=utf-8 and redirect following for Apps Script compatibility.
- * - Rotates across SCANNER_APIS in round-robin order with automatic failover if a quota/network error occurs.
+ * Satyadhar v2.0 Zero-Cost Multi-Account & 5-Layer Indian Barcode Lookup Client.
+ *
+ * Waterfall:
+ * - Layer 1: Instant Offline Indian Pantry JSON + Local Submitted (with UPC-A / EAN-13 normalization)
+ * - Layer 2: Account 3+ SCANNER_APIS Google Sheets round-robin pool with automatic quota failover
+ * - Layer 3: Multi-Registry Production Open Facts (.org):
+ *            world.openfoodfacts.org -> world.openproductsfacts.org -> world.openbeautyfacts.org
+ * - Layer 4: Product Name Search (Offline Indian Pantry + in.openfoodfacts.org)
  */
 class SatyadharApiClient {
 
@@ -28,98 +34,124 @@ class SatyadharApiClient {
     private val plainTextJson = "text/plain;charset=utf-8".toMediaType()
     private val scannerRotationIndex = AtomicInteger(0)
 
-    /**
-     * Account 1: Register profile or sync daily steps & streak silently in background.
-     */
-    suspend fun syncUserProfile(profile: UserProfile, stepsToday: Int): Boolean =
-        withContext(Dispatchers.IO) {
-            val url = SatyadharConfig.USERS_API
-            if (url.isBlank()) return@withContext false
+    suspend fun syncUserProfile(
+        profile: UserProfile,
+        stepsToday: Int,
+        swasthyaScore: Int = 0
+    ): Boolean = withContext(Dispatchers.IO) {
+        val url = SatyadharConfig.USERS_API
+        if (url.isBlank()) return@withContext false
 
-            val payload = JSONObject().apply {
-                put("action", "sync_user")
-                put("memberId", profile.memberId)
-                put("name", profile.name)
-                put("heightCm", profile.heightCm)
-                put("weightKg", profile.weightKg)
-                put("bmi", String.format("%.1f", profile.bmi))
-                put("ageGroup", profile.ageGroup.key)
-                put("goal", profile.goal.key)
-                put("language", profile.language.code)
-                put("stepsToday", stepsToday)
-                put("streakDays", profile.streakDays)
-            }
-            postToAppsScript(url, payload) != null
+        val payload = JSONObject().apply {
+            put("action", "sync_user")
+            put("memberId", profile.memberId)
+            put("name", profile.name)
+            put("heightCm", profile.heightCm)
+            put("weightKg", profile.weightKg)
+            put("bmi", String.format("%.1f", profile.bmi))
+            put("ageGroup", profile.ageGroup.key)
+            put("goal", profile.goal.key)
+            put("language", profile.language.code)
+            put("stepsToday", stepsToday)
+            put("swasthyaScore", swasthyaScore)
+            put("streakDays", profile.streakDays)
         }
+        postToAppsScript(url, payload) != null
+    }
 
-    /**
-     * Account 2: Fetch live curated videos & lab safety reports when CONTENT_API is configured.
-     */
     suspend fun fetchLiveContent(): Pair<List<AwarenessVideo>, List<LabSafetyReport>>? =
         withContext(Dispatchers.IO) {
             val url = SatyadharConfig.CONTENT_API
             if (url.isBlank()) return@withContext null
 
-            val request = Request.Builder().url(url).get().build()
+            val request = Request.Builder()
+                .url(url)
+                .header("User-Agent", SatyadharConfig.USER_AGENT)
+                .get()
+                .build()
+
             runCatching {
                 client.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) return@use null
                     val body = response.body?.string().orEmpty()
                     if (body.isBlank()) return@use null
                     val root = JSONObject(body)
-                    val videos = parseVideos(root.optJSONArray("videos"))
-                    val reports = parseLabReports(root.optJSONArray("reports"))
-                    videos to reports
+                    parseVideos(root.optJSONArray("videos")) to parseLabReports(root.optJSONArray("reports"))
                 }
             }.getOrNull()
         }
 
     /**
-     * Lookup Chain:
-     * 1. Account 3+ SCANNER_APIS pool with automatic round-robin rotation & failover
-     * 2. Local Starter + Community-submitted Indian DB
-     * 3. Free Open Food Facts v2 API fallback
+     * Exact Layers 1 -> 2 -> 3 Barcode Lookup Waterfall
      */
     suspend fun lookupBarcode(
-        barcode: String,
+        rawBarcode: String,
         localSubmittedProducts: Map<String, FoodProductRecord>
     ): FoodProductRecord? = withContext(Dispatchers.IO) {
-        val cleanCode = barcode.trim()
-        if (cleanCode.isBlank()) return@withContext null
+        val variants = IndianPantryDatabase.barcodeVariants(rawBarcode)
+        if (variants.isEmpty()) return@withContext null
+        val primaryCode = variants.first()
 
-        // Step 1: Try Account 3+ SCANNER_APIS with round-robin & failover
-        val remoteSheetHit = postToScannerPool(
+        // Layer 1: Instant Offline (Local community submissions + Bundled Indian Pantry JSON)
+        for (variant in variants) {
+            localSubmittedProducts[variant]?.let { return@withContext it }
+        }
+        IndianPantryDatabase.findByBarcode(primaryCode)?.let { return@withContext it }
+
+        // Layer 2: Account 3+ Community Sheet (SCANNER_APIS round-robin failover)
+        val sheetHit = postToScannerPool(
             JSONObject().apply {
                 put("action", "lookup_barcode")
-                put("barcode", cleanCode)
+                put("barcode", primaryCode)
             }
         )
-        if (remoteSheetHit != null && remoteSheetHit.optBoolean("found", false)) {
-            val name = remoteSheetHit.optString("productName")
-            val ingredients = remoteSheetHit.optString("ingredients")
+        if (sheetHit != null && sheetHit.optBoolean("found", false)) {
+            val name = sheetHit.optString("productName")
+            val ingredients = sheetHit.optString("ingredients")
             if (name.isNotBlank() && ingredients.isNotBlank()) {
                 return@withContext FoodProductRecord(
-                    barcode = cleanCode,
+                    barcode = primaryCode,
                     productName = name,
-                    brand = remoteSheetHit.optString("brand", "Indian Community Brand"),
+                    brand = sheetHit.optString("brand", "Indian Community Brand"),
                     ingredientsText = ingredients,
-                    sugarPer100g = remoteSheetHit.optDouble("sugarPer100g").takeIf { !it.isNaN() }?.toFloat(),
-                    source = "Satyadhar Cloud Sheet"
+                    sugarPer100g = sheetHit.optDouble("sugarPer100g").takeIf { !it.isNaN() }?.toFloat(),
+                    source = "Satyadhar Community Sheet"
                 )
             }
         }
 
-        // Step 2: Check locally submitted or built-in Indian starter DB
-        localSubmittedProducts[cleanCode]?.let { return@withContext it }
-        StarterData.starterProducts[cleanCode]?.let { return@withContext it }
+        // Layer 3: Multi-Registry Production Open Facts (.org)
+        val registries = listOf(
+            SatyadharConfig.OPEN_FOOD_FACTS_PRODUCT_URL to "Open Food Facts (.org)",
+            SatyadharConfig.OPEN_PRODUCTS_FACTS_PRODUCT_URL to "Open Products Facts (.org)",
+            SatyadharConfig.OPEN_BEAUTY_FACTS_PRODUCT_URL to "Open Beauty Facts (.org)"
+        )
+        for ((baseUrl, sourceLabel) in registries) {
+            for (variant in variants) {
+                fetchFromOpenFactsRegistry(baseUrl, variant, sourceLabel)?.let {
+                    return@withContext it
+                }
+            }
+        }
 
-        // Step 3: Fallback to free Open Food Facts v2 API
-        fetchFromOpenFoodFacts(cleanCode)
+        null
     }
 
     /**
-     * Account 3+ round-robin translation call when non-English language is active.
+     * Layer 4: Product Name Search combining Instant Offline Indian Pantry + in.openfoodfacts.org
      */
+    suspend fun searchByProductName(query: String): List<FoodProductRecord> =
+        withContext(Dispatchers.IO) {
+            val trimmed = query.trim()
+            if (trimmed.length < 2) return@withContext emptyList()
+
+            val offlineHits = IndianPantryDatabase.searchByName(trimmed, limit = 10)
+            val remoteHits = fetchFromOpenFoodFactsIndiaSearch(trimmed)
+            (offlineHits + remoteHits)
+                .distinctBy { "${it.barcode}_${it.productName.lowercase()}" }
+                .take(16)
+        }
+
     suspend fun translateVerdictViaPool(
         text: String,
         targetLang: AppLanguage
@@ -137,9 +169,6 @@ class SatyadharApiClient {
         response?.optString("translatedText")?.takeIf { it.isNotBlank() }
     }
 
-    /**
-     * Account 3+ community missing product submission.
-     */
     suspend fun submitMissingProduct(product: FoodProductRecord): Boolean =
         withContext(Dispatchers.IO) {
             if (SatyadharConfig.activeScannerEndpoints.isEmpty()) return@withContext false
@@ -150,10 +179,97 @@ class SatyadharApiClient {
                     put("productName", product.productName)
                     put("brand", product.brand)
                     put("ingredients", product.ingredientsText)
+                    put("fssai", product.fssaiLicense.orEmpty())
                 }
             )
             response != null
         }
+
+    private fun fetchFromOpenFactsRegistry(
+        baseUrl: String,
+        barcode: String,
+        sourceLabel: String
+    ): FoodProductRecord? {
+        val url = "$baseUrl$barcode.json"
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", SatyadharConfig.USER_AGENT)
+            .get()
+            .build()
+
+        return runCatching {
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use null
+                val raw = response.body?.string().orEmpty()
+                val root = JSONObject(raw)
+                if (root.optInt("status", 0) != 1) return@use null
+                val prod = root.optJSONObject("product") ?: return@use null
+                parseOpenFactsProduct(prod, barcode, sourceLabel)
+            }
+        }.getOrNull()
+    }
+
+    private fun fetchFromOpenFoodFactsIndiaSearch(query: String): List<FoodProductRecord> {
+        val encoded = URLEncoder.encode(query, "UTF-8")
+        val url = "${SatyadharConfig.OPEN_FOOD_FACTS_INDIA_SEARCH_URL}?search_terms=$encoded&search_simple=1&action=process&json=1&page_size=8"
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", SatyadharConfig.USER_AGENT)
+            .get()
+            .build()
+
+        return runCatching {
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use emptyList()
+                val raw = response.body?.string().orEmpty()
+                val root = JSONObject(raw)
+                val products = root.optJSONArray("products") ?: return@use emptyList()
+                val out = mutableListOf<FoodProductRecord>()
+                for (i in 0 until products.length()) {
+                    val prod = products.optJSONObject(i) ?: continue
+                    val code = prod.optString("code")
+                    parseOpenFactsProduct(prod, code, "Open Food Facts India")?.let { out.add(it) }
+                }
+                out
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun parseOpenFactsProduct(
+        prod: JSONObject,
+        fallbackBarcode: String,
+        sourceLabel: String
+    ): FoodProductRecord? {
+        val name = prod.optString("product_name").ifBlank {
+            prod.optString("product_name_en", "")
+        }.trim()
+        val ingredients = prod.optString("ingredients_text_en").ifBlank {
+            prod.optString("ingredients_text", "")
+        }.trim()
+        if (name.isBlank()) return null
+
+        val brand = prod.optString("brands", "Packaged Brand").ifBlank { "Packaged Brand" }
+        val nutriments = prod.optJSONObject("nutriments")
+        val sugar = nutriments?.optDouble("sugars_100g")?.takeIf { !it.isNaN() }?.toFloat()
+        val sodiumG = nutriments?.optDouble("sodium_100g")?.takeIf { !it.isNaN() }?.toFloat()
+        val sodiumMg = sodiumG?.times(1000f)
+
+        val effectiveIngredients = ingredients.ifBlank {
+            "Ingredients not listed on Open Facts — tap Scan Back-Label Ingredients Now for exact analysis."
+        }
+
+        return FoodProductRecord(
+            barcode = fallbackBarcode.ifBlank { prod.optString("code", "SEARCH") },
+            productName = name,
+            brand = brand,
+            ingredientsText = effectiveIngredients,
+            sugarPer100g = sugar,
+            sodiumMgPer100g = sodiumMg,
+            category = prod.optString("categories", ""),
+            fssaiLicense = IngredientAnalyzer.extractFssaiLicense(effectiveIngredients),
+            source = sourceLabel
+        )
+    }
 
     private fun postToScannerPool(payload: JSONObject): JSONObject? {
         val endpoints = SatyadharConfig.activeScannerEndpoints
@@ -176,6 +292,7 @@ class SatyadharApiClient {
             .url(url)
             .post(body)
             .header("Content-Type", "text/plain;charset=utf-8")
+            .header("User-Agent", SatyadharConfig.USER_AGENT)
             .build()
 
         return runCatching {
@@ -184,45 +301,6 @@ class SatyadharApiClient {
                 val raw = response.body?.string().orEmpty()
                 if (raw.isBlank()) return@use null
                 JSONObject(raw)
-            }
-        }.getOrNull()
-    }
-
-    private fun fetchFromOpenFoodFacts(barcode: String): FoodProductRecord? {
-        val url = "${SatyadharConfig.OPEN_FOOD_FACTS_BASE_URL}$barcode.json"
-        val request = Request.Builder()
-            .url(url)
-            .header("User-Agent", "Satyadhar-India-PublicHealth/1.0 (Free Public Good)")
-            .get()
-            .build()
-
-        return runCatching {
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return@use null
-                val raw = response.body?.string().orEmpty()
-                val root = JSONObject(raw)
-                if (root.optInt("status", 0) != 1) return@use null
-                val prod = root.optJSONObject("product") ?: return@use null
-                val name = prod.optString("product_name").ifBlank {
-                    prod.optString("product_name_en", "Packaged Food Item")
-                }
-                val brand = prod.optString("brands", "Unknown Brand")
-                val ingredients = prod.optString("ingredients_text_en").ifBlank {
-                    prod.optString("ingredients_text", "")
-                }
-                if (ingredients.isBlank()) return@use null
-                val nutriments = prod.optJSONObject("nutriments")
-                val sugar = nutriments?.optDouble("sugars_100g")
-                    ?.takeIf { !it.isNaN() }?.toFloat()
-
-                FoodProductRecord(
-                    barcode = barcode,
-                    productName = name,
-                    brand = brand,
-                    ingredientsText = ingredients,
-                    sugarPer100g = sugar,
-                    source = "Open Food Facts (Free API)"
-                )
             }
         }.getOrNull()
     }

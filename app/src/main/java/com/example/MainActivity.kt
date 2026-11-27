@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -7,8 +8,11 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -23,18 +27,21 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Biotech
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.SelfImprovement
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Biotech
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.SelfImprovement
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -47,16 +54,22 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.BottomTab
 import com.example.data.LocalizedCopy
 import com.example.data.SatyadharStrings
+import com.example.service.configureAppCheck
 import com.example.ui.components.LanguagePickerDialog
 import com.example.ui.components.SatyadharTopBar
 import com.example.ui.components.TirangaToast
@@ -66,8 +79,8 @@ import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.ReportsScreen
 import com.example.ui.screens.ScannerScreen
+import com.example.ui.screens.SwasthyaAiChatScreen
 import com.example.ui.screens.YogaScreen
-import com.example.ui.theme.AshokaChakraBlue
 import com.example.ui.theme.AshokaNavyDeep
 import com.example.ui.theme.AshokaNavyMid
 import com.example.ui.theme.GlassBorder
@@ -75,11 +88,16 @@ import com.example.ui.theme.SatyadharTheme
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.TirangaSaffron
 import com.example.ui.theme.TirangaSaffronSoft
+import com.example.viewmodel.AiChatViewModel
 import com.example.viewmodel.SatyadharViewModel
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // STEP 1 (MANDATORY): Configure Firebase App Check with launch intent before any UI, ViewModel, or Firebase call
+        configureAppCheck(this, intent)
+
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
@@ -94,10 +112,24 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun SatyadharAppRoot(
-    viewModel: SatyadharViewModel = viewModel()
+    viewModel: SatyadharViewModel = viewModel(),
+    aiChatViewModel: AiChatViewModel = viewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val chatState by aiChatViewModel.uiState.collectAsStateWithLifecycle()
     val copy = SatyadharStrings.get(state.profile.language)
+    var isAiChatOpen by rememberSaveable { mutableStateOf(false) }
+
+    fun openAiChatWithPrompt(prompt: String? = null) {
+        isAiChatOpen = true
+        if (!prompt.isNullOrBlank()) {
+            aiChatViewModel.sendMessage(
+                overridePrompt = prompt,
+                profile = state.profile,
+                todaySteps = state.stepState.steps
+            )
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -116,8 +148,7 @@ private fun SatyadharAppRoot(
                 onComplete = viewModel::completeOnboarding
             )
         } else {
-            // Return to Home tab on system Back when viewing any other tab
-            BackHandler(enabled = state.activeTab != BottomTab.HOME) {
+            BackHandler(enabled = state.activeTab != BottomTab.HOME && !isAiChatOpen) {
                 viewModel.selectTab(BottomTab.HOME)
             }
 
@@ -170,8 +201,7 @@ private fun SatyadharAppRoot(
                                 onLanguageClick = { viewModel.setLanguageModalVisible(true) }
                             )
                             Box(
-                                modifier = Modifier
-                                    .fillMaxSize(),
+                                modifier = Modifier.fillMaxSize(),
                                 contentAlignment = Alignment.TopCenter
                             ) {
                                 Box(
@@ -180,8 +210,25 @@ private fun SatyadharAppRoot(
                                         .widthIn(max = 680.dp)
                                         .fillMaxWidth()
                                 ) {
-                                    ActiveTabContent(state = state, copy = copy, viewModel = viewModel)
+                                    ActiveTabContent(
+                                        state = state,
+                                        copy = copy,
+                                        viewModel = viewModel,
+                                        onAskAiAboutProduct = ::openAiChatWithPrompt
+                                    )
                                 }
+                                ExtendedFloatingActionButton(
+                                    onClick = { openAiChatWithPrompt(null) },
+                                    icon = { Icon(Icons.Rounded.AutoAwesome, contentDescription = null) },
+                                    text = { Text("AI Mitra", fontWeight = FontWeight.Bold) },
+                                    containerColor = TirangaSaffron,
+                                    contentColor = AshokaNavyDeep,
+                                    shape = RoundedCornerShape(18.dp),
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .padding(20.dp)
+                                        .testTag("open_ai_mitra_fab")
+                                )
                             }
                         }
                     }
@@ -195,6 +242,17 @@ private fun SatyadharAppRoot(
                                 language = state.profile.language,
                                 activeGoal = state.profile.goal,
                                 onLanguageClick = { viewModel.setLanguageModalVisible(true) }
+                            )
+                        },
+                        floatingActionButton = {
+                            ExtendedFloatingActionButton(
+                                onClick = { openAiChatWithPrompt(null) },
+                                icon = { Icon(Icons.Rounded.AutoAwesome, contentDescription = null) },
+                                text = { Text("AI Mitra", fontWeight = FontWeight.Bold) },
+                                containerColor = TirangaSaffron,
+                                contentColor = AshokaNavyDeep,
+                                shape = RoundedCornerShape(18.dp),
+                                modifier = Modifier.testTag("open_ai_mitra_fab")
                             )
                         },
                         bottomBar = {
@@ -246,14 +304,42 @@ private fun SatyadharAppRoot(
                                 .fillMaxSize()
                                 .padding(innerPadding)
                         ) {
-                            ActiveTabContent(state = state, copy = copy, viewModel = viewModel)
+                            ActiveTabContent(
+                                state = state,
+                                copy = copy,
+                                viewModel = viewModel,
+                                onAskAiAboutProduct = ::openAiChatWithPrompt
+                            )
                         }
                     }
                 }
             }
         }
 
-        // Quick Language Switcher Dialog
+        // Full-Screen Multi-Turn Gemini + Google Search Grounding Chatbot Overlay
+        AnimatedVisibility(
+            visible = isAiChatOpen,
+            enter = slideInVertically(initialOffsetY = { it / 2 }) + fadeIn(),
+            exit = slideOutVertically(targetOffsetY = { it / 2 }) + fadeOut()
+        ) {
+            SwasthyaAiChatScreen(
+                chatState = chatState,
+                profile = state.profile,
+                todaySteps = state.stepState.steps,
+                onInputChange = aiChatViewModel::updateInput,
+                onSend = { prompt ->
+                    aiChatViewModel.sendMessage(
+                        overridePrompt = prompt,
+                        profile = state.profile,
+                        todaySteps = state.stepState.steps
+                    )
+                },
+                onToggleSearchGrounding = aiChatViewModel::toggleSearchGrounding,
+                onResetChat = aiChatViewModel::resetConversation,
+                onClose = { isAiChatOpen = false }
+            )
+        }
+
         if (state.showLanguageModal) {
             LanguagePickerDialog(
                 currentLanguage = state.profile.language,
@@ -263,7 +349,6 @@ private fun SatyadharAppRoot(
             )
         }
 
-        // Embedded YouTube Video Modal
         state.activeVideoModal?.let { modal ->
             YouTubePlayerModal(
                 modal = modal,
@@ -272,7 +357,6 @@ private fun SatyadharAppRoot(
             )
         }
 
-        // Floating Toast Notification
         TirangaToast(
             message = state.toastMessage,
             modifier = Modifier
@@ -287,8 +371,11 @@ private fun SatyadharAppRoot(
 private fun ActiveTabContent(
     state: com.example.viewmodel.SatyadharUiState,
     copy: LocalizedCopy,
-    viewModel: SatyadharViewModel
+    viewModel: SatyadharViewModel,
+    onAskAiAboutProduct: (String) -> Unit
 ) {
+    val context = LocalContext.current
+
     AnimatedContent(
         targetState = state.activeTab,
         transitionSpec = { fadeIn() togetherWith fadeOut() },
@@ -298,8 +385,35 @@ private fun ActiveTabContent(
             BottomTab.HOME -> HomeScreen(
                 state = state,
                 copy = copy,
-                onToggleSensor = viewModel::toggleStepSensor,
+                onSelectFamilyRole = viewModel::selectFamilyRole,
+                onShareWeeklyCard = {
+                    val shareText = viewModel.buildWeeklyShareText()
+                    val intent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_SUBJECT, "My Satyadhar Weekly Swasthya Report Card")
+                        putExtra(Intent.EXTRA_TEXT, shareText)
+                    }
+                    runCatching {
+                        context.startActivity(Intent.createChooser(intent, copy.shareWeeklyCardBtn))
+                    }
+                },
+                onToggleStepService = viewModel::toggleStepForegroundService,
                 onWalkTest = { viewModel.addWalkTestSteps(250) },
+                onToggleAutoSleep = viewModel::toggleAutomaticSleepTracking,
+                onConfirmSleep = viewModel::confirmOrLogSleep,
+                onDismissMorningSleep = viewModel::dismissMorningSleepCard,
+                onToggleBedtimeReminder = viewModel::toggleBedtimeReminder,
+                onOpenBhramari = viewModel::openBhramariForSleep,
+                onSelectRideMode = viewModel::selectRideMode,
+                onStartCyclingRide = viewModel::startCyclingRide,
+                onTogglePauseCyclingRide = viewModel::togglePauseCyclingRide,
+                onFinishCyclingRide = viewModel::finishCyclingRide,
+                onLogDemoRide = viewModel::logDemoBicycleRide,
+                onWaterDelta = viewModel::incrementWaterGlass,
+                onSetWaterGlasses = viewModel::setWaterGlassesCount,
+                onSetWaterDailyGoal = viewModel::setWaterDailyGoal,
+                onLogDesiFood = viewModel::logDesiFood,
+                onRemoveMeal = viewModel::removeMealEntry,
                 onUpdateMetrics = viewModel::updateBodyMetrics,
                 onJumpToYoga = viewModel::jumpToRecommendedYogaTrack,
                 onNextSwap = viewModel::nextFoodSwap
@@ -307,13 +421,20 @@ private fun ActiveTabContent(
             BottomTab.SCAN -> ScannerScreen(
                 state = state,
                 copy = copy,
+                onSelectFamilyRole = viewModel::selectFamilyRole,
                 onSetLiveCameraOpen = viewModel::setLiveCameraOpen,
                 onBarcodeDetected = viewModel::onBarcodeDetected,
+                onCaptureOcrBitmap = viewModel::scanLabelCameraBitmap,
                 onManualBarcodeChange = viewModel::updateManualBarcode,
                 onLookupBarcode = viewModel::lookupBarcode,
+                onProductNameQueryChange = viewModel::updateProductNameQuery,
+                onSearchByProductName = viewModel::searchByProductName,
+                onSelectSearchedProduct = viewModel::selectSearchedProduct,
                 onScanLabelPhoto = viewModel::scanLabelPhotoUri,
                 onToggleSpeakVerdict = viewModel::toggleSpeakVerdict,
-                onSubmitMissingProduct = viewModel::submitMissingProduct
+                onMarkJunkAvoided = viewModel::markJunkPacketAvoided,
+                onSubmitMissingProduct = viewModel::submitMissingProduct,
+                onAskAiAboutProduct = onAskAiAboutProduct
             )
             BottomTab.REPORTS -> ReportsScreen(
                 state = state,
@@ -331,11 +452,14 @@ private fun ActiveTabContent(
                 onToggleTimer = viewModel::toggleYogaTimer,
                 onNextPose = viewModel::nextYogaPose,
                 onToggleVoiceCoach = viewModel::toggleVoiceCoach,
+                onSelectPranayamaType = viewModel::selectPranayamaType,
+                onTogglePranayamaTimer = viewModel::togglePranayamaTimer,
                 onWatchYoutubeGuide = viewModel::openVideoModal
             )
             BottomTab.PROFILE -> ProfileScreen(
                 state = state,
                 copy = copy,
+                onSelectFamilyRole = viewModel::selectFamilyRole,
                 onSelectLanguage = viewModel::setLanguage,
                 onSyncCloud = viewModel::syncProgressToCloud,
                 onResetProfile = viewModel::resetProfile

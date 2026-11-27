@@ -33,6 +33,7 @@ import androidx.compose.material.icons.automirrored.rounded.DirectionsWalk
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Dangerous
+import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.MonitorWeight
 import androidx.compose.material.icons.rounded.Refresh
@@ -68,24 +69,31 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.R
 import com.example.data.BmiCategory
+import com.example.data.DesiFoodItem
+import com.example.data.FamilyRole
 import com.example.data.LocalizedCopy
+import com.example.data.RideMode
 import com.example.data.SatyadharStrings
 import com.example.data.YogaTrack
 import com.example.data.classifyBmi
 import com.example.ui.components.AshokaChakraAura
+import com.example.ui.components.CyclingTrackerCard
+import com.example.ui.components.DesiThaliAndWaterCard
+import com.example.ui.components.FamilyRoleSwitcherRow
+import com.example.ui.components.MorningSleepConfirmationCard
+import com.example.ui.components.SleepTrackerCard
+import com.example.ui.components.SwasthyaScoreCard
 import com.example.ui.components.TirangaGlassCard
+import com.example.ui.components.WaterGlassTrackerCard
 import com.example.ui.theme.AshokaChakraBlue
-import com.example.ui.theme.AshokaChakraSoft
 import com.example.ui.theme.AshokaNavyDeep
 import com.example.ui.theme.GlassBorder
-import com.example.ui.theme.GlassCardBg
 import com.example.ui.theme.GlassCardElevated
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.TirangaGreenBright
 import com.example.ui.theme.TirangaGreenSoft
 import com.example.ui.theme.TirangaSaffron
-import com.example.ui.theme.TirangaSaffronSoft
 import com.example.ui.theme.TirangaWhite
 import com.example.ui.theme.VerdictGreen
 import com.example.ui.theme.VerdictGreenSoft
@@ -100,17 +108,34 @@ import java.util.Locale
 fun HomeScreen(
     state: SatyadharUiState,
     copy: LocalizedCopy,
-    onToggleSensor: (Boolean) -> Unit,
+    onSelectFamilyRole: (FamilyRole) -> Unit,
+    onShareWeeklyCard: () -> Unit,
+    onToggleStepService: () -> Unit,
     onWalkTest: () -> Unit,
+    onToggleAutoSleep: () -> Unit,
+    onConfirmSleep: (String, String, Int) -> Unit,
+    onDismissMorningSleep: () -> Unit,
+    onToggleBedtimeReminder: () -> Unit,
+    onOpenBhramari: () -> Unit,
+    onSelectRideMode: (RideMode) -> Unit,
+    onStartCyclingRide: () -> Unit,
+    onTogglePauseCyclingRide: () -> Unit,
+    onFinishCyclingRide: () -> Unit,
+    onLogDemoRide: () -> Unit,
+    onWaterDelta: (Int) -> Unit,
+    onSetWaterGlasses: (Int) -> Unit,
+    onSetWaterDailyGoal: (Int) -> Unit,
+    onLogDesiFood: (DesiFoodItem) -> Unit,
+    onRemoveMeal: (String) -> Unit,
     onUpdateMetrics: (Float, Float) -> Unit,
     onJumpToYoga: (YogaTrack) -> Unit,
     onNextSwap: () -> Unit
 ) {
     val context = LocalContext.current
-    val activityPermLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        onToggleSensor(granted)
+    val stepPermsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        onToggleStepService()
     }
 
     val bmi = state.profile.bmi
@@ -126,7 +151,16 @@ fun HomeScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // 1. Personalized Hero Greeting Banner
+        // 1. Multi-Member Family Profile Switcher
+        item {
+            FamilyRoleSwitcherRow(
+                activeRole = state.profile.activeFamilyRole,
+                copy = copy,
+                onSelectRole = onSelectFamilyRole
+            )
+        }
+
+        // 2. Personalized Hero Greeting Banner
         item {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
@@ -194,7 +228,30 @@ fun HomeScreen(
             }
         }
 
-        // 2. Real-Time Step Counter Card with Animated Tricolor Ring
+        // 2b. Morning Sleep Confirmation Card (surfaced by SleepTrackingManager / SleepSegmentReceiver)
+        if (state.morningSleepCard.isVisible) {
+            item(key = "morning_sleep_confirmation_card") {
+                MorningSleepConfirmationCard(
+                    cardState = state.morningSleepCard,
+                    copy = copy,
+                    onConfirm = onConfirmSleep,
+                    onDismiss = onDismissMorningSleep
+                )
+            }
+        }
+
+        // 3. 7-Day Unified Swasthya Score + WhatsApp Share Card
+        item {
+            SwasthyaScoreCard(
+                days = state.weeklySwasthyaDays,
+                todayScore = state.todaySwasthyaScore,
+                weeklyAverage = state.weeklyAverageSwasthyaScore,
+                copy = copy,
+                onShareClick = onShareWeeklyCard
+            )
+        }
+
+        // 4. Pro Hardware Step Counter Card (Foreground Service + Height Stride + Vehicle Filter)
         item {
             TirangaGlassCard(accentBorderColor = TirangaSaffron.copy(alpha = 0.35f)) {
                 Row(
@@ -202,18 +259,31 @@ fun HomeScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.DirectionsWalk,
                             contentDescription = null,
                             tint = TirangaSaffron
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = copy.stepCounterTitle,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = TextPrimary
-                        )
+                        Column {
+                            Text(
+                                text = copy.stepCounterTitle,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = TextPrimary
+                            )
+                            Text(
+                                text = String.format(
+                                    Locale.US,
+                                    "Stride %.2fm (calibrated to %dcm) • %s",
+                                    state.stepState.strideMeters,
+                                    state.stepState.heightCm.toInt(),
+                                    if (state.stepState.usingHardwareHub) "Hardware Hub" else "Sensor Hub"
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary
+                            )
+                        }
                     }
                     Surface(
                         shape = RoundedCornerShape(50),
@@ -224,11 +294,34 @@ fun HomeScreen(
                         )
                     ) {
                         Text(
-                            text = if (state.stepState.sensorEnabled) "LIVE" else "READY",
-                            style = MaterialTheme.typography.labelSmall,
+                            text = if (state.stepState.sensorEnabled) "FGS LIVE" else "READY",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                             color = if (state.stepState.sensorEnabled) TirangaGreenBright else TextSecondary,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                         )
+                    }
+                }
+
+                if (state.stepState.pausedInVehicle) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = VerdictYellowSoft,
+                        border = BorderStroke(1.dp, VerdictYellow.copy(alpha = 0.5f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Rounded.DirectionsCar, contentDescription = null, tint = VerdictYellow, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Motorbike / Vehicle detected — vibration filter paused fake steps.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = VerdictYellow
+                            )
+                        }
                     }
                 }
 
@@ -239,7 +332,6 @@ fun HomeScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    // Animated Tricolor Circular Ring
                     val animatedSweep by animateFloatAsState(
                         targetValue = state.stepState.progress * 360f,
                         animationSpec = tween(durationMillis = 650),
@@ -310,7 +402,7 @@ fun HomeScreen(
                             icon = Icons.Rounded.Route,
                             tint = AshokaChakraBlue,
                             value = String.format(Locale.US, "%.2f %s", state.stepState.distanceKm, copy.kmLabel),
-                            label = "Distance"
+                            label = "Calibrated Distance"
                         )
                     }
                 }
@@ -324,19 +416,24 @@ fun HomeScreen(
                     OutlinedButton(
                         onClick = {
                             if (state.stepState.sensorEnabled) {
-                                onToggleSensor(false)
-                            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                                val hasPerm = ContextCompat.checkSelfPermission(
-                                    context,
-                                    Manifest.permission.ACTIVITY_RECOGNITION
-                                ) == PackageManager.PERMISSION_GRANTED
-                                if (hasPerm) {
-                                    onToggleSensor(true)
-                                } else {
-                                    activityPermLauncher.launch(Manifest.permission.ACTIVITY_RECOGNITION)
-                                }
+                                onToggleStepService()
                             } else {
-                                onToggleSensor(true)
+                                val perms = mutableListOf<String>()
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                                    ContextCompat.checkSelfPermission(context, Manifest.permission.ACTIVITY_RECOGNITION) != PackageManager.PERMISSION_GRANTED
+                                ) {
+                                    perms.add(Manifest.permission.ACTIVITY_RECOGNITION)
+                                }
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                                ) {
+                                    perms.add(Manifest.permission.POST_NOTIFICATIONS)
+                                }
+                                if (perms.isEmpty()) {
+                                    onToggleStepService()
+                                } else {
+                                    stepPermsLauncher.launch(perms.toTypedArray())
+                                }
                             }
                         },
                         modifier = Modifier
@@ -358,7 +455,7 @@ fun HomeScreen(
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = if (state.stepState.sensorEnabled) copy.sensorOn else copy.sensorOff,
-                            style = MaterialTheme.typography.labelLarge,
+                            style = MaterialTheme.typography.labelMedium,
                             color = TextPrimary
                         )
                     }
@@ -384,7 +481,65 @@ fun HomeScreen(
             }
         }
 
-        // 3. Interactive Height, Weight & BMI Planner
+        // 4b. Dedicated 1-Tap Water Glass Tracker Card (8–10 Glasses Daily Goal, DataStore backed)
+        item(key = "water_glass_tracker_card") {
+            WaterGlassTrackerCard(
+                waterGlasses = state.waterGlassesToday,
+                dailyGoal = state.waterDailyGoal,
+                copy = copy,
+                onWaterDelta = onWaterDelta,
+                onSetWaterGlasses = onSetWaterGlasses,
+                onSelectDailyGoal = onSetWaterDailyGoal
+            )
+        }
+
+        // 5. Automatic Sleep Tracker Card
+        item {
+            SleepTrackerCard(
+                sleepLogs = state.sleepLogs,
+                pendingSegment = state.pendingSleepSegment,
+                consistencyScore = state.sleepConsistencyScore,
+                sleepAutoActive = state.sleepAutoActive,
+                bedtimeReminderEnabled = state.bedtimeReminderEnabled,
+                copy = copy,
+                onToggleAutoSleep = onToggleAutoSleep,
+                onConfirmSleep = onConfirmSleep,
+                onToggleBedtimeReminder = onToggleBedtimeReminder,
+                onOpenBhramari = onOpenBhramari
+            )
+        }
+
+        // 6. Bike Riding & Cycling GPS Tracker Card
+        item {
+            CyclingTrackerCard(
+                live = state.cyclingLive,
+                rides = state.cyclingRides,
+                weekCount = state.bicycleRidesThisWeek,
+                lifetimeCount = state.bicycleRidesLifetime,
+                copy = copy,
+                onSelectMode = onSelectRideMode,
+                onStartRide = onStartCyclingRide,
+                onTogglePause = onTogglePauseCyclingRide,
+                onFinishRide = onFinishCyclingRide,
+                onLogDemoRide = onLogDemoRide
+            )
+        }
+
+        // 7. Indian Thali Nutrition & Water Tracker Card
+        item {
+            DesiThaliAndWaterCard(
+                waterGlasses = state.waterGlassesToday,
+                loggedMeals = state.loggedMealsToday,
+                todayCalories = state.todayCaloriesLogged,
+                todayProtein = state.todayProteinLogged,
+                copy = copy,
+                onWaterDelta = onWaterDelta,
+                onLogFood = onLogDesiFood,
+                onRemoveMeal = onRemoveMeal
+            )
+        }
+
+        // 8. Interactive Height, Weight & BMI Planner
         item {
             val (bmiBg, bmiColor, bmiLabel) = when (bmiCategory) {
                 BmiCategory.UNDERWEIGHT -> Triple(VerdictYellowSoft, VerdictYellow, copy.bmiUnderweight)
@@ -462,7 +617,6 @@ fun HomeScreen(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                // Interactive Height & Weight sliders
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
@@ -527,7 +681,7 @@ fun HomeScreen(
             }
         }
 
-        // 4. Daily Smart Indian Food Swap Card
+        // 9. Daily Smart Indian Food Swap Card
         item {
             val swap = state.activeFoodSwap
             TirangaGlassCard(accentBorderColor = TirangaGreenBright.copy(alpha = 0.4f)) {
@@ -578,7 +732,6 @@ fun HomeScreen(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                // Avoid box
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = VerdictRedSoft,
@@ -613,7 +766,6 @@ fun HomeScreen(
 
                 Spacer(modifier = Modifier.height(10.dp))
 
-                // Choose Instead box
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = VerdictGreenSoft,

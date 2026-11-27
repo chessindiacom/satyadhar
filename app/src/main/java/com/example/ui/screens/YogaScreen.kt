@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -46,8 +48,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.LocalizedCopy
+import com.example.data.PranayamaType
 import com.example.data.StarterData
 import com.example.data.YogaTrack
+import com.example.ui.components.PranayamaPacerCanvas
 import com.example.ui.components.TirangaGlassCard
 import com.example.ui.components.YogaPoseStage
 import com.example.ui.theme.AshokaChakraBlue
@@ -74,18 +78,35 @@ fun YogaScreen(
     onToggleTimer: () -> Unit,
     onNextPose: () -> Unit,
     onToggleVoiceCoach: () -> Unit,
+    onSelectPranayamaType: (PranayamaType) -> Unit,
+    onTogglePranayamaTimer: () -> Unit,
     onWatchYoutubeGuide: (String, String, String) -> Unit
 ) {
+    val isPranayama = state.selectedYogaTrack == YogaTrack.PRANAYAMA
     val activePose = state.currentPose
     val poses = state.trackPoses
-    val nutritionTips = StarterData.trackNutritionTips[state.selectedYogaTrack].orEmpty()
+    val nutritionTips = StarterData.trackNutritionTips[
+        if (state.selectedYogaTrack == YogaTrack.SURYA_12_STEP || state.selectedYogaTrack == YogaTrack.PRANAYAMA) {
+            YogaTrack.HEIGHT_POSTURE
+        } else {
+            state.selectedYogaTrack
+        }
+    ].orEmpty()
+
+    val tracks = listOf(
+        YogaTrack.HEIGHT_POSTURE to copy.trackHeight,
+        YogaTrack.WEIGHT_LOSS to copy.trackLoss,
+        YogaTrack.WEIGHT_GAIN to copy.trackGain,
+        YogaTrack.SURYA_12_STEP to copy.trackSurya12,
+        YogaTrack.PRANAYAMA to copy.trackPranayama
+    )
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Track Header & 3 Track Selector Pills
+        // Track Header & 5-Track Scrollable Selector (includes 12-Step Surya & Pranayama Pacer)
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
@@ -130,296 +151,391 @@ fun YogaScreen(
                     }
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
+                LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    TrackSelectorPill(
-                        label = copy.trackHeight,
-                        selected = state.selectedYogaTrack == YogaTrack.HEIGHT_POSTURE,
-                        onClick = { onSelectTrack(YogaTrack.HEIGHT_POSTURE) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("yoga_track_height")
-                    )
-                    TrackSelectorPill(
-                        label = copy.trackLoss,
-                        selected = state.selectedYogaTrack == YogaTrack.WEIGHT_LOSS,
-                        onClick = { onSelectTrack(YogaTrack.WEIGHT_LOSS) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("yoga_track_loss")
-                    )
-                    TrackSelectorPill(
-                        label = copy.trackGain,
-                        selected = state.selectedYogaTrack == YogaTrack.WEIGHT_GAIN,
-                        onClick = { onSelectTrack(YogaTrack.WEIGHT_GAIN) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("yoga_track_gain")
-                    )
+                    items(tracks, key = { it.first.key }) { (track, label) ->
+                        TrackSelectorPill(
+                            label = label,
+                            selected = state.selectedYogaTrack == track,
+                            onClick = { onSelectTrack(track) },
+                            modifier = Modifier.testTag("yoga_track_${track.key}")
+                        )
+                    }
                 }
             }
         }
 
-        // Active Animated Pose Stage + Countdown Timer
-        item {
-            TirangaGlassCard(accentBorderColor = TirangaSaffron.copy(alpha = 0.45f)) {
-                YogaPoseStage(
-                    animationType = activePose.animationType,
-                    isActive = state.isYogaTimerRunning
-                )
-
-                Spacer(modifier = Modifier.height(14.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = activePose.sanskritName,
-                            style = MaterialTheme.typography.titleLarge,
-                            color = TirangaSaffron
-                        )
-                        Text(
-                            text = activePose.englishName,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = TextPrimary
-                        )
-                    }
-
-                    // Countdown Timer Badge
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(AshokaNavyDeep)
-                            .border(
-                                1.5.dp,
-                                if (state.isYogaTimerRunning) TirangaGreenBright else AshokaChakraBlue,
-                                RoundedCornerShape(16.dp)
-                            )
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = String.format(
-                                Locale.US,
-                                "%02d:%02d",
-                                state.poseSecondsRemaining / 60,
-                                state.poseSecondsRemaining % 60
-                            ),
-                            style = MaterialTheme.typography.headlineSmall,
-                            color = if (state.isYogaTimerRunning) TirangaGreenBright else TextPrimary,
-                            modifier = Modifier.testTag("yoga_timer_text")
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Text(
-                    text = activePose.instructions,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = TextPrimary.copy(alpha = 0.92f)
-                )
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                // Breathing Cue Strip
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = AshokaChakraSoft,
-                    border = BorderStroke(1.dp, AshokaChakraBlue.copy(alpha = 0.45f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
+        if (isPranayama) {
+            // Visual Pranayama Breathing Pacer Mode
+            item {
+                val p = state.pranayama
+                TirangaGlassCard(accentBorderColor = AshokaChakraBlue.copy(alpha = 0.55f)) {
                     Row(
-                        modifier = Modifier.padding(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Air,
-                            contentDescription = null,
-                            tint = AshokaChakraBlue,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = activePose.breathingCue,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextPrimary
-                        )
+                        PranayamaType.entries.forEach { type ->
+                            val selected = p.selectedType == type
+                            Surface(
+                                onClick = { onSelectPranayamaType(type) },
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (selected) AshokaChakraSoft else AshokaNavyDeep,
+                                border = BorderStroke(1.dp, if (selected) AshokaChakraBlue else GlassBorder),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("pranayama_type_${type.name.lowercase()}")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text(
+                                        text = type.title.substringBefore(" ("),
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = if (selected) AshokaChakraBlue else TextSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${type.inhaleSec}-${type.holdSec}-${type.exhaleSec}s",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TextSecondary
+                                    )
+                                }
+                            }
+                        }
                     }
-                }
 
-                Spacer(modifier = Modifier.height(14.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
 
-                // Start/Pause + Next Pose Controls
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
+                    PranayamaPacerCanvas(pranayama = p)
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = p.selectedType.sanskrit,
+                                style = MaterialTheme.typography.titleLarge,
+                                color = TirangaSaffron
+                            )
+                            Text(
+                                text = p.selectedType.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = TextPrimary
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(AshokaNavyDeep)
+                                .border(1.5.dp, TirangaGreenBright, RoundedCornerShape(14.dp))
+                                .padding(horizontal = 14.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                text = String.format(
+                                    Locale.US,
+                                    "%02d:%02d",
+                                    p.totalSessionSecondsLeft / 60,
+                                    p.totalSessionSecondsLeft % 60
+                                ),
+                                style = MaterialTheme.typography.titleLarge,
+                                color = TirangaGreenBright
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = p.selectedType.benefit,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextPrimary.copy(alpha = 0.9f)
+                    )
+
+                    Spacer(modifier = Modifier.height(14.dp))
                     Button(
-                        onClick = onToggleTimer,
+                        onClick = onTogglePranayamaTimer,
                         modifier = Modifier
-                            .weight(1.3f)
+                            .fillMaxWidth()
                             .height(50.dp)
-                            .testTag("yoga_play_pause_btn"),
+                            .testTag("pranayama_play_pause_btn"),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = if (state.isYogaTimerRunning) TirangaSaffron else TirangaGreenBright,
+                            containerColor = if (p.isRunning) TirangaSaffron else TirangaGreenBright,
                             contentColor = AshokaNavyDeep
                         ),
                         shape = RoundedCornerShape(14.dp)
                     ) {
                         Icon(
-                            imageVector = if (state.isYogaTimerRunning) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            imageVector = if (p.isRunning) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                             contentDescription = null
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = if (state.isYogaTimerRunning) copy.pauseBtn else copy.startBtn,
+                            text = if (p.isRunning) copy.pauseBtn else "${copy.startBtn} 5-Min Guided Session",
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
                         )
                     }
-
-                    OutlinedButton(
-                        onClick = onNextPose,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(50.dp)
-                            .testTag("yoga_next_pose_btn"),
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, AshokaChakraBlue)
-                    ) {
-                        Text(
-                            text = copy.nextPoseBtn,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = TextPrimary
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Icon(
-                            imageVector = Icons.Rounded.SkipNext,
-                            contentDescription = null,
-                            tint = AshokaChakraBlue
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                // Watch YouTube Guide button for active pose
-                OutlinedButton(
-                    onClick = {
-                        onWatchYoutubeGuide(
-                            activePose.sanskritName,
-                            activePose.youtubeId,
-                            activePose.englishName
-                        )
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(46.dp)
-                        .testTag("yoga_active_youtube_guide_btn"),
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, TirangaSaffron.copy(alpha = 0.6f))
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.PlayCircle,
-                        contentDescription = null,
-                        tint = TirangaSaffron,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = copy.watchGuideBtn,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = TirangaSaffron
-                    )
                 }
             }
-        }
+        } else {
+            // Active Animated Pose Stage + Countdown Timer (supports 12-Step Surya Namaskar + 3 Goal Tracks)
+            item {
+                TirangaGlassCard(accentBorderColor = TirangaSaffron.copy(alpha = 0.45f)) {
+                    YogaPoseStage(
+                        animationType = activePose.animationType,
+                        isActive = state.isYogaTimerRunning
+                    )
 
-        // Interactive Pose Playlist Header
-        item {
-            Text(
-                text = copy.posePlaylistTitle,
-                style = MaterialTheme.typography.titleMedium,
-                color = TextPrimary
-            )
-        }
+                    Spacer(modifier = Modifier.height(14.dp))
 
-        // Pose Playlist Items (each with dedicated Watch YouTube Guide button)
-        itemsIndexed(poses, key = { _, p -> p.id }) { index, pose ->
-            val isSelected = index == state.currentPoseIndex
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("yoga_playlist_item_${pose.id}")
-                    .clip(RoundedCornerShape(16.dp))
-                    .clickable { onSelectPose(index) },
-                shape = RoundedCornerShape(16.dp),
-                color = if (isSelected) GlassCardElevated else GlassCardBg,
-                border = BorderStroke(
-                    width = if (isSelected) 1.5.dp else 1.dp,
-                    color = if (isSelected) TirangaGreenBright else GlassBorder
-                )
-            ) {
-                Row(
-                    modifier = Modifier.padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(if (isSelected) TirangaGreenBright else AshokaNavyDeep),
-                        contentAlignment = Alignment.Center
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text(
-                            text = "${index + 1}",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = if (isSelected) AshokaNavyDeep else AshokaChakraBlue
-                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = activePose.sanskritName,
+                                style = MaterialTheme.typography.titleLarge,
+                                color = TirangaSaffron
+                            )
+                            Text(
+                                text = activePose.englishName,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = TextPrimary
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(AshokaNavyDeep)
+                                .border(
+                                    1.5.dp,
+                                    if (state.isYogaTimerRunning) TirangaGreenBright else AshokaChakraBlue,
+                                    RoundedCornerShape(16.dp)
+                                )
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = String.format(
+                                    Locale.US,
+                                    "%02d:%02d",
+                                    state.poseSecondsRemaining / 60,
+                                    state.poseSecondsRemaining % 60
+                                ),
+                                style = MaterialTheme.typography.headlineSmall,
+                                color = if (state.isYogaTimerRunning) TirangaGreenBright else TextPrimary,
+                                modifier = Modifier.testTag("yoga_timer_text")
+                            )
+                        }
                     }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = pose.sanskritName,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = TextPrimary
-                        )
-                        Text(
-                            text = "${pose.englishName} • ${pose.durationSec}s",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary
-                        )
-                        Text(
-                            text = pose.benefits,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = AshokaChakraBlue,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Text(
+                        text = activePose.instructions,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextPrimary.copy(alpha = 0.92f)
+                    )
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = AshokaChakraSoft,
+                        border = BorderStroke(1.dp, AshokaChakraBlue.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Air,
+                                contentDescription = null,
+                                tint = AshokaChakraBlue,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = activePose.breathingCue,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextPrimary
+                            )
+                        }
                     }
-                    IconButton(
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Button(
+                            onClick = onToggleTimer,
+                            modifier = Modifier
+                                .weight(1.3f)
+                                .height(50.dp)
+                                .testTag("yoga_play_pause_btn"),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (state.isYogaTimerRunning) TirangaSaffron else TirangaGreenBright,
+                                contentColor = AshokaNavyDeep
+                            ),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (state.isYogaTimerRunning) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                contentDescription = null
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (state.isYogaTimerRunning) copy.pauseBtn else copy.startBtn,
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = onNextPose,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(50.dp)
+                                .testTag("yoga_next_pose_btn"),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, AshokaChakraBlue)
+                        ) {
+                            Text(
+                                text = copy.nextPoseBtn,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = TextPrimary
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Icon(
+                                imageVector = Icons.Rounded.SkipNext,
+                                contentDescription = null,
+                                tint = AshokaChakraBlue
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    OutlinedButton(
                         onClick = {
-                            onWatchYoutubeGuide(pose.sanskritName, pose.youtubeId, pose.englishName)
+                            onWatchYoutubeGuide(
+                                activePose.sanskritName,
+                                activePose.youtubeId,
+                                activePose.englishName
+                            )
                         },
-                        modifier = Modifier.testTag("pose_youtube_btn_${pose.id}")
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(46.dp)
+                            .testTag("yoga_active_youtube_guide_btn"),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, TirangaSaffron.copy(alpha = 0.6f))
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.PlayCircle,
-                            contentDescription = "${copy.watchGuideBtn} ${pose.englishName}",
+                            contentDescription = null,
                             tint = TirangaSaffron,
-                            modifier = Modifier.size(26.dp)
+                            modifier = Modifier.size(18.dp)
                         )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = copy.watchGuideBtn,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = TirangaSaffron
+                        )
+                    }
+                }
+            }
+
+            item {
+                Text(
+                    text = "${copy.posePlaylistTitle} (${poses.size})",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = TextPrimary
+                )
+            }
+
+            itemsIndexed(poses, key = { _, p -> p.id }) { index, pose ->
+                val isSelected = index == state.currentPoseIndex
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("yoga_playlist_item_${pose.id}")
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable { onSelectPose(index) },
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (isSelected) GlassCardElevated else GlassCardBg,
+                    border = BorderStroke(
+                        width = if (isSelected) 1.5.dp else 1.dp,
+                        color = if (isSelected) TirangaGreenBright else GlassBorder
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(if (isSelected) TirangaGreenBright else AshokaNavyDeep),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "${index + 1}",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = if (isSelected) AshokaNavyDeep else AshokaChakraBlue
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = pose.sanskritName,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = TextPrimary
+                            )
+                            Text(
+                                text = "${pose.englishName} • ${pose.durationSec}s",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary
+                            )
+                            Text(
+                                text = pose.benefits,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = AshokaChakraBlue,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                onWatchYoutubeGuide(pose.sanskritName, pose.youtubeId, pose.englishName)
+                            },
+                            modifier = Modifier.testTag("pose_youtube_btn_${pose.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PlayCircle,
+                                contentDescription = "${copy.watchGuideBtn} ${pose.englishName}",
+                                tint = TirangaSaffron,
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
                     }
                 }
             }
         }
 
-        // Affordable Indian Nutrition Tips for Selected Track
+        // Affordable Indian Nutrition Tips
         item {
             TirangaGlassCard(accentBorderColor = TirangaGreenBright.copy(alpha = 0.4f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -478,14 +594,13 @@ private fun TrackSelectorPill(
     ) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.padding(horizontal = 6.dp)
+            modifier = Modifier.padding(horizontal = 14.dp)
         ) {
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                 color = if (selected) TirangaSaffron else TextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                maxLines = 1
             )
         }
     }

@@ -1,7 +1,9 @@
 package com.example.data
 
+import androidx.annotation.Keep
 import java.util.Locale
 
+@Keep
 enum class AppLanguage(
     val code: String,
     val nativeName: String,
@@ -25,6 +27,7 @@ enum class AppLanguage(
     }
 }
 
+@Keep
 enum class AgeGroup(val key: String, val label: String) {
     UNDER_18("under_18", "Under 18"),
     AGE_18_35("18_35", "18–35"),
@@ -36,6 +39,7 @@ enum class AgeGroup(val key: String, val label: String) {
     }
 }
 
+@Keep
 enum class HealthGoal(
     val key: String,
     val defaultYogaTrack: YogaTrack,
@@ -52,6 +56,29 @@ enum class HealthGoal(
     }
 }
 
+@Keep
+enum class FamilyRole(val key: String) {
+    SELF("self"),
+    KIDS("kids"),
+    PARENTS_DIABETES_BP("parents_diabetes_bp");
+
+    companion object {
+        fun fromKey(key: String?): FamilyRole = entries.firstOrNull { it.key == key } ?: SELF
+    }
+}
+
+@Keep
+data class FamilyProfile(
+    val id: String,
+    val name: String,
+    val role: FamilyRole,
+    val heightCm: Float = 168f,
+    val weightKg: Float = 64f,
+    val ageGroup: AgeGroup = AgeGroup.AGE_18_35,
+    val goal: HealthGoal = HealthGoal.HEIGHT_POSTURE
+)
+
+@Keep
 data class UserProfile(
     val memberId: String = "",
     val name: String = "",
@@ -62,15 +89,21 @@ data class UserProfile(
     val language: AppLanguage = AppLanguage.HI,
     val onboardingCompleted: Boolean = false,
     val streakDays: Int = 1,
-    val lastSyncedIso: String = ""
+    val lastSyncedIso: String = "",
+    val activeFamilyRole: FamilyRole = FamilyRole.SELF
 ) {
     val bmi: Float
         get() {
             val hMeters = (heightCm / 100f).coerceAtLeast(0.5f)
             return weightKg / (hMeters * hMeters)
         }
+
+    /** Height-calibrated stride length in meters: (heightCm * 0.415) / 100.0 */
+    val strideMeters: Double
+        get() = (heightCm.coerceIn(100f, 220f) * 0.415) / 100.0
 }
 
+@Keep
 enum class BmiCategory { UNDERWEIGHT, HEALTHY, OVERWEIGHT }
 
 fun classifyBmi(bmi: Float): BmiCategory = when {
@@ -79,20 +112,28 @@ fun classifyBmi(bmi: Float): BmiCategory = when {
     else -> BmiCategory.OVERWEIGHT
 }
 
+@Keep
 data class StepTrackerState(
     val dateIso: String = "",
     val steps: Int = 0,
     val dailyGoal: Int = 8000,
     val sensorEnabled: Boolean = false,
-    val sensorAvailable: Boolean = true
+    val sensorAvailable: Boolean = true,
+    val usingHardwareHub: Boolean = false,
+    val pausedInVehicle: Boolean = false,
+    val heightCm: Float = 168f,
+    val weightKg: Float = 64f
 ) {
     val progress: Float get() = (steps.toFloat() / dailyGoal.coerceAtLeast(1)).coerceIn(0f, 1f)
-    val caloriesBurned: Int get() = (steps * 0.042f).toInt()
-    val distanceKm: Float get() = steps * 0.00076f
+    val strideMeters: Double get() = (heightCm.coerceIn(100f, 220f) * 0.415) / 100.0
+    val distanceKm: Float get() = ((steps * strideMeters) / 1000.0).toFloat()
+    val caloriesBurned: Int get() = (distanceKm * weightKg * 0.72f).toInt()
 }
 
+@Keep
 enum class VerdictLevel { GREEN, YELLOW, RED }
 
+@Keep
 data class RedFlag(
     val category: String,
     val matchedTerm: String,
@@ -100,15 +141,29 @@ data class RedFlag(
     val detail: String
 )
 
+@Keep
+data class AdditiveInfo(
+    val code: String,
+    val name: String,
+    val riskLevel: VerdictLevel,
+    val category: String,
+    val explanation: String
+)
+
+@Keep
 data class FoodProductRecord(
     val barcode: String,
     val productName: String,
     val brand: String,
     val ingredientsText: String,
     val sugarPer100g: Float? = null,
+    val sodiumMgPer100g: Float? = null,
+    val category: String = "",
+    val fssaiLicense: String? = null,
     val source: String = "Satyadhar India DB"
 )
 
+@Keep
 data class FoodScanResult(
     val barcode: String,
     val productName: String,
@@ -116,15 +171,129 @@ data class FoodScanResult(
     val ingredientsText: String,
     val verdict: VerdictLevel,
     val score: Int,
+    val novaLevel: Int = 3,
     val verdictHeadline: String,
     val verdictSummary: String,
     val translatedSummary: String? = null,
     val flags: List<RedFlag>,
+    val decodedAdditives: List<AdditiveInfo> = emptyList(),
+    val desiCleanSwap: String = "",
+    val fssaiLicense: String? = null,
     val sugarPer100g: Float? = null,
+    val sodiumMgPer100g: Float? = null,
     val strictGoalAlert: String? = null,
-    val source: String
+    val evaluatedForRole: FamilyRole = FamilyRole.SELF,
+    val source: String,
+    val scannedAtIso: String = ""
 )
 
+@Keep
+data class ScanHistoryEntry(
+    val barcode: String,
+    val productName: String,
+    val brand: String,
+    val verdict: VerdictLevel,
+    val score: Int,
+    val novaLevel: Int,
+    val timestampLabel: String
+)
+
+@Keep
+data class SleepLogEntry(
+    val dateIso: String,
+    val dayLabel: String,
+    val startTimeLabel: String,
+    val endTimeLabel: String,
+    val durationMinutes: Int,
+    val confirmed: Boolean = true,
+    val autoDetected: Boolean = false
+)
+
+@Keep
+enum class RideMode { BICYCLE, MOTORBIKE_COMMUTE }
+
+@Keep
+data class CyclingRide(
+    val id: String,
+    val dateIso: String,
+    val timeLabel: String,
+    val durationSec: Int,
+    val distanceKm: Float,
+    val avgSpeedKmh: Float,
+    val maxSpeedKmh: Float,
+    val caloriesBurned: Int,
+    val mode: RideMode = RideMode.BICYCLE
+)
+
+@Keep
+data class CyclingLiveState(
+    val isTracking: Boolean = false,
+    val isPaused: Boolean = false,
+    val mode: RideMode = RideMode.BICYCLE,
+    val motorbikeDetected: Boolean = false,
+    val distanceKm: Float = 0f,
+    val currentSpeedKmh: Float = 0f,
+    val avgSpeedKmh: Float = 0f,
+    val maxSpeedKmh: Float = 0f,
+    val durationSec: Int = 0,
+    val caloriesBurned: Int = 0
+)
+
+@Keep
+data class KitchenAdulterationTest(
+    val id: String,
+    val itemName: String,
+    val commonAdulterant: String,
+    val toolsNeeded: String,
+    val steps: List<String>,
+    val pureOutcome: String,
+    val adulteratedOutcome: String,
+    val sourceRef: String
+)
+
+@Keep
+data class DesiFoodItem(
+    val id: String,
+    val name: String,
+    val servingLabel: String,
+    val calories: Int,
+    val proteinGrams: Float,
+    val category: String
+)
+
+@Keep
+data class LoggedMealEntry(
+    val id: String,
+    val foodName: String,
+    val servingLabel: String,
+    val calories: Int,
+    val proteinGrams: Float
+)
+
+@Keep
+data class DailySwasthyaDay(
+    val dateIso: String,
+    val dayLabel: String,
+    val steps: Int,
+    val sleepMinutes: Int,
+    val cyclingKm: Float,
+    val yogaMinutes: Int,
+    val waterGlasses: Int,
+    val junkAvoided: Int
+) {
+    val score: Int
+        get() {
+            val stepPts = ((steps / 8000f).coerceAtMost(1f) * 30f).toInt()
+            val sleepPts = if (sleepMinutes in 420..540) 20 else ((sleepMinutes / 450f).coerceAtMost(1f) * 16f).toInt()
+            val waterPts = ((waterGlasses / 8f).coerceAtMost(1f) * 15f).toInt()
+            val yogaPts = ((yogaMinutes / 15f).coerceAtMost(1f) * 15f).toInt()
+            val cyclePts = ((cyclingKm / 5f).coerceAtMost(1f) * 10f).toInt()
+            val junkPts = (junkAvoided * 5).coerceAtMost(10)
+            return (stepPts + sleepPts + waterPts + yogaPts + cyclePts + junkPts).coerceIn(0, 100)
+        }
+}
+
+@Keep
 data class AwarenessVideo(
     val id: String,
     val title: String,
@@ -138,6 +307,7 @@ data class AwarenessVideo(
     val watchUrl: String get() = "https://www.youtube.com/watch?v=$youtubeId"
 }
 
+@Keep
 data class LabSafetyReport(
     val id: String,
     val productName: String,
@@ -151,12 +321,51 @@ data class LabSafetyReport(
     val testedDate: String
 )
 
+@Keep
 enum class YogaTrack(val key: String) {
     HEIGHT_POSTURE("height_posture"),
     WEIGHT_LOSS("weight_loss"),
-    WEIGHT_GAIN("weight_gain")
+    WEIGHT_GAIN("weight_gain"),
+    SURYA_12_STEP("surya_12_step"),
+    PRANAYAMA("pranayama")
 }
 
+@Keep
+enum class PranayamaType(
+    val title: String,
+    val sanskrit: String,
+    val inhaleSec: Int,
+    val holdSec: Int,
+    val exhaleSec: Int,
+    val benefit: String
+) {
+    ANULOM_VILOM(
+        "Anulom Vilom",
+        "अनुलोम विलोम",
+        inhaleSec = 4,
+        holdSec = 4,
+        exhaleSec = 6,
+        benefit = "Balances left & right brain hemispheres, lowers BP & calms anxiety."
+    ),
+    BHRAMARI(
+        "Bhramari (Deep Sleep)",
+        "भ्रामरी प्राणायाम",
+        inhaleSec = 4,
+        holdSec = 2,
+        exhaleSec = 6,
+        benefit = "Gentle humming exhale lowers cortisol and induces deep restorative sleep in 5 mins."
+    ),
+    KAPALBHATI(
+        "Kapalbhati",
+        "कपालभाति",
+        inhaleSec = 2,
+        holdSec = 0,
+        exhaleSec = 2,
+        benefit = "Energizes abdominal core, clears sinuses, and awakens metabolism."
+    )
+}
+
+@Keep
 enum class PoseAnimationType {
     TADASANA,
     BHUJANGASANA,
@@ -168,6 +377,7 @@ enum class PoseAnimationType {
     MOBILITY_FLOW
 }
 
+@Keep
 data class YogaPose(
     val id: String,
     val sanskritName: String,
@@ -181,6 +391,7 @@ data class YogaPose(
     val animationType: PoseAnimationType
 )
 
+@Keep
 data class FoodSwap(
     val id: String,
     val avoidTitle: String,
@@ -190,6 +401,7 @@ data class FoodSwap(
     val costTag: String
 )
 
+@Keep
 enum class BottomTab(val route: String) {
     HOME("home"),
     SCAN("scan"),

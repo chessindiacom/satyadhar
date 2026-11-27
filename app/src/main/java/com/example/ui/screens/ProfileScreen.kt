@@ -51,16 +51,17 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.AppLanguage
+import com.example.data.FamilyRole
 import com.example.data.LocalizedCopy
 import com.example.data.SatyadharConfig
 import com.example.data.SatyadharStrings
+import com.example.ui.components.FamilyRoleSwitcherRow
 import com.example.ui.components.TirangaGlassCard
 import com.example.ui.theme.AshokaChakraBlue
 import com.example.ui.theme.AshokaChakraSoft
 import com.example.ui.theme.AshokaNavyDeep
 import com.example.ui.theme.AshokaNavyMid
 import com.example.ui.theme.GlassBorder
-import com.example.ui.theme.GlassCardBg
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.TirangaGreenBright
@@ -76,6 +77,7 @@ import java.util.Locale
 fun ProfileScreen(
     state: SatyadharUiState,
     copy: LocalizedCopy,
+    onSelectFamilyRole: (FamilyRole) -> Unit,
     onSelectLanguage: (AppLanguage) -> Unit,
     onSyncCloud: () -> Unit,
     onResetProfile: () -> Unit
@@ -113,7 +115,7 @@ fun ProfileScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Member Identity Header
+        // Member Identity Header + 4 Impact Stats
         item {
             TirangaGlassCard(accentBorderColor = TirangaSaffron.copy(alpha = 0.45f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -163,10 +165,9 @@ fun ProfileScreen(
 
                 Spacer(modifier = Modifier.height(16.dp))
 
-                // Metrics Trio
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     ProfileStatBox(
                         title = String.format(Locale.US, "%.1f", state.profile.bmi),
@@ -175,19 +176,28 @@ fun ProfileScreen(
                         modifier = Modifier.weight(1f)
                     )
                     ProfileStatBox(
-                        title = "${state.profile.heightCm.toInt()}cm / ${state.profile.weightKg.toInt()}kg",
-                        subtitle = state.profile.ageGroup.label,
-                        accent = AshokaChakraBlue,
-                        modifier = Modifier.weight(1.3f)
-                    )
-                    ProfileStatBox(
                         title = "${state.profile.streakDays}d",
                         subtitle = copy.streakLabel,
                         accent = TirangaSaffron,
-                        modifier = Modifier.weight(0.9f)
+                        modifier = Modifier.weight(1f)
+                    )
+                    ProfileStatBox(
+                        title = "${state.junkAvoidedCount}",
+                        subtitle = copy.junkAvoidedStatLabel,
+                        accent = AshokaChakraBlue,
+                        modifier = Modifier.weight(1f)
                     )
                 }
             }
+        }
+
+        // Multi-Member Family Profile Switcher
+        item {
+            FamilyRoleSwitcherRow(
+                activeRole = state.profile.activeFamilyRole,
+                copy = copy,
+                onSelectRole = onSelectFamilyRole
+            )
         }
 
         // Instant Language Switcher Card
@@ -379,7 +389,7 @@ private fun ProfileStatBox(
         border = BorderStroke(1.dp, accent.copy(alpha = 0.4f))
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(

@@ -9,43 +9,51 @@ import kotlin.math.abs
 import kotlin.math.sqrt
 
 /**
- * Real-time Android step detector using hardware TYPE_STEP_DETECTOR when available,
- * with automatic TYPE_ACCELEROMETER peak-detection fallback for universal device support.
+ * Pro-Grade Step Sensor Controller:
+ * - Primary: Hardware low-power Sensor.TYPE_STEP_COUNTER (counts in dedicated sensor hub
+ *   even when phone is locked in a pocket or app is closed; uses dailyBaselineSteps diff).
+ * - Fallback: Sensor.TYPE_ACCELEROMETER stride peak detector that automatically pauses
+ *   whenever Play Services detects IN_VEHICLE (motorbike/scooter vibration filter).
  */
 class StepSensorController(
-    context: Context,
-    private val onStepDetected: () -> Unit
+    private val context: Context,
+    private val onTodayStepsUpdated: (Int) -> Unit
 ) : SensorEventListener {
 
     private val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
-    private val stepDetectorSensor: Sensor? = sensorManager.getDefaultSensor(Sensor.TYPE_STEP_DETECTOR)
+    private val stepCounterSensor: Sensor? = sensorManager.getDefaultSensor(Sensor.TYPE_STEP_COUNTER)
     private val accelerometerSensor: Sensor? = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
 
     private var isListening = false
-    private var usingStepDetector = false
-    private var lastStepTimestampMs = 0L
+    var usingHardwareHub: Boolean = false
+        private set
+
+    private var lastAccelStepMs = 0L
     private var smoothedGravity = SensorManager.GRAVITY_EARTH
 
     val isAnySensorAvailable: Boolean
-        get() = stepDetectorSensor != null || accelerometerSensor != null
+        get() = stepCounterSensor != null || accelerometerSensor != null
 
     fun start(allowHardwareStepSensor: Boolean): Boolean {
         if (isListening) return true
-        val targetSensor = if (allowHardwareStepSensor && stepDetectorSensor != null) {
-            usingStepDetector = true
-            stepDetectorSensor
+
+        val targetSensor = if (allowHardwareStepSensor && stepCounterSensor != null) {
+            usingHardwareHub = true
+            stepCounterSensor
         } else if (accelerometerSensor != null) {
-            usingStepDetector = false
+            usingHardwareHub = false
             accelerometerSensor
         } else {
             return false
         }
 
-        val registered = sensorManager.registerListener(
-            this,
-            targetSensor,
+        val samplingDelay = if (usingHardwareHub) {
+            SensorManager.SENSOR_DELAY_NORMAL
+        } else {
             SensorManager.SENSOR_DELAY_GAME
-        )
+        }
+
+        val registered = sensorManager.registerListener(this, targetSensor, samplingDelay)
         isListening = registered
         return registered
     }
@@ -59,24 +67,33 @@ class StepSensorController(
 
     override fun onSensorChanged(event: SensorEvent?) {
         event ?: return
-        val now = System.currentTimeMillis()
 
-        if (usingStepDetector && event.sensor.type == Sensor.TYPE_STEP_DETECTOR) {
-            onStepDetected()
+        if (usingHardwareHub && event.sensor.type == Sensor.TYPE_STEP_COUNTER) {
+            val cumulative = event.values.firstOrNull()?.toLong() ?: return
+            val today = StepStorageBridge.onHardwareStepCounterReading(context, cumulative)
+            onTodayStepsUpdated(today)
             return
         }
 
         if (event.sensor.type == Sensor.TYPE_ACCELEROMETER) {
+            // Motorbike / Scooter & Bicycle vibration guard
+            if (StepStorageBridge.isInVehicle() || StepStorageBridge.isOnBicycle()) return
+
+            val now = System.currentTimeMillis()
             val x = event.values[0]
             val y = event.values[1]
             val z = event.values[2]
             val magnitude = sqrt(x * x + y * y + z * z)
-            // Low-pass filter gravity baseline, then detect crisp walking stride peaks
             smoothedGravity = 0.85f * smoothedGravity + 0.15f * magnitude
             val linearDelta = abs(magnitude - smoothedGravity)
-            if (linearDelta > 2.25f && (now - lastStepTimestampMs) > 340L) {
-                lastStepTimestampMs = now
-                onStepDetected()
+            if (linearDelta > 2.35f && (now - lastAccelStepMs) > 360L) {
+                lastAccelStepMs = now
+                val today = StepStorageBridge.addManualOrAccelerometerSteps(
+                    context = context,
+                    delta = 1,
+                    isAccelerometer = true
+                )
+                onTodayStepsUpdated(today)
             }
         }
     }

@@ -26,9 +26,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Biotech
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Dangerous
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlayCircle
+import androidx.compose.material.icons.rounded.Science
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -52,24 +55,26 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.data.AwarenessVideo
+import com.example.data.IndianWellnessData
+import com.example.data.KitchenAdulterationTest
 import com.example.data.LabSafetyReport
 import com.example.data.LocalizedCopy
 import com.example.data.VerdictLevel
 import com.example.ui.components.TirangaGlassCard
 import com.example.ui.components.VerdictBadge
 import com.example.ui.theme.AshokaChakraBlue
-import com.example.ui.theme.AshokaChakraSoft
 import com.example.ui.theme.AshokaNavyDeep
 import com.example.ui.theme.GlassBorder
 import com.example.ui.theme.GlassCardBg
-import com.example.ui.theme.GlassCardElevated
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.TirangaGreenBright
 import com.example.ui.theme.TirangaSaffron
 import com.example.ui.theme.TirangaSaffronSoft
 import com.example.ui.theme.VerdictGreen
+import com.example.ui.theme.VerdictGreenSoft
 import com.example.ui.theme.VerdictRed
+import com.example.ui.theme.VerdictRedSoft
 import com.example.ui.theme.VerdictYellow
 import com.example.viewmodel.SatyadharUiState
 
@@ -107,12 +112,21 @@ fun ReportsScreen(
         }
     }
 
+    val filteredKitchenTests = remember(query) {
+        if (query.isBlank()) IndianWellnessData.kitchenTests
+        else IndianWellnessData.kitchenTests.filter { test ->
+            test.itemName.lowercase().contains(query) ||
+                test.commonAdulterant.lowercase().contains(query) ||
+                test.toolsNeeded.lowercase().contains(query)
+        }
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Search Bar + Sub-tab Switcher
+        // Search Bar + 3-Tab Segmented Switcher (Videos | Lab Reports | Kitchen Tests)
         item {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
@@ -164,7 +178,6 @@ fun ReportsScreen(
                     )
                 )
 
-                // Segmented Sub-Tab Toggle
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -172,7 +185,7 @@ fun ReportsScreen(
                         .background(GlassCardBg)
                         .border(1.dp, GlassBorder, RoundedCornerShape(16.dp))
                         .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     SubTabPill(
                         label = copy.tabVideos,
@@ -192,83 +205,225 @@ fun ReportsScreen(
                             .weight(1f)
                             .testTag("reports_subtab_labs")
                     )
+                    SubTabPill(
+                        label = copy.tabKitchenTests,
+                        icon = Icons.Rounded.Science,
+                        selected = state.reportsSubTab == 2,
+                        onClick = { onSelectSubTab(2) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("reports_subtab_kitchen")
+                    )
                 }
             }
         }
 
-        if (state.reportsSubTab == 0) {
-            if (filteredVideos.isEmpty()) {
-                item {
-                    EmptyFilterCard("No awareness videos matched your search.")
-                }
-            } else {
-                items(filteredVideos, key = { it.id }) { video ->
-                    AwarenessVideoCard(
-                        video = video,
-                        onClick = {
-                            onOpenVideo(video.title, video.youtubeId, "${video.creator} • ${video.category}")
-                        }
-                    )
-                }
-            }
-        } else {
-            // Verdict Filter Row for Lab Reports
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    VerdictFilterChip(
-                        label = copy.allFilter,
-                        selected = state.labVerdictFilter == null,
-                        accent = AshokaChakraBlue,
-                        onClick = { onSelectVerdictFilter(null) },
-                        modifier = Modifier.weight(1f)
-                    )
-                    VerdictFilterChip(
-                        label = "RED",
-                        selected = state.labVerdictFilter == VerdictLevel.RED,
-                        accent = VerdictRed,
-                        onClick = { onSelectVerdictFilter(VerdictLevel.RED) },
-                        modifier = Modifier.weight(1f)
-                    )
-                    VerdictFilterChip(
-                        label = "YELLOW",
-                        selected = state.labVerdictFilter == VerdictLevel.YELLOW,
-                        accent = VerdictYellow,
-                        onClick = { onSelectVerdictFilter(VerdictLevel.YELLOW) },
-                        modifier = Modifier.weight(1f)
-                    )
-                    VerdictFilterChip(
-                        label = "GREEN",
-                        selected = state.labVerdictFilter == VerdictLevel.GREEN,
-                        accent = VerdictGreen,
-                        onClick = { onSelectVerdictFilter(VerdictLevel.GREEN) },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-
-            if (filteredReports.isEmpty()) {
-                item {
-                    EmptyFilterCard("No lab safety reports matched this filter.")
-                }
-            } else {
-                items(filteredReports, key = { it.id }) { report ->
-                    LabReportCard(
-                        report = report,
-                        copy = copy,
-                        onOpenSource = { url ->
-                            runCatching {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        when (state.reportsSubTab) {
+            0 -> {
+                if (filteredVideos.isEmpty()) {
+                    item { EmptyFilterCard("No awareness videos matched your search.") }
+                } else {
+                    items(filteredVideos, key = { it.id }) { video ->
+                        AwarenessVideoCard(
+                            video = video,
+                            onClick = {
+                                onOpenVideo(video.title, video.youtubeId, "${video.creator} • ${video.category}")
                             }
-                        }
-                    )
+                        )
+                    }
+                }
+            }
+            1 -> {
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        VerdictFilterChip(
+                            label = copy.allFilter,
+                            selected = state.labVerdictFilter == null,
+                            accent = AshokaChakraBlue,
+                            onClick = { onSelectVerdictFilter(null) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        VerdictFilterChip(
+                            label = "RED",
+                            selected = state.labVerdictFilter == VerdictLevel.RED,
+                            accent = VerdictRed,
+                            onClick = { onSelectVerdictFilter(VerdictLevel.RED) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        VerdictFilterChip(
+                            label = "YELLOW",
+                            selected = state.labVerdictFilter == VerdictLevel.YELLOW,
+                            accent = VerdictYellow,
+                            onClick = { onSelectVerdictFilter(VerdictLevel.YELLOW) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        VerdictFilterChip(
+                            label = "GREEN",
+                            selected = state.labVerdictFilter == VerdictLevel.GREEN,
+                            accent = VerdictGreen,
+                            onClick = { onSelectVerdictFilter(VerdictLevel.GREEN) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                if (filteredReports.isEmpty()) {
+                    item { EmptyFilterCard("No lab safety reports matched this filter.") }
+                } else {
+                    items(filteredReports, key = { it.id }) { report ->
+                        LabReportCard(
+                            report = report,
+                            copy = copy,
+                            onOpenSource = { url ->
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+            else -> {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = TirangaSaffronSoft,
+                        border = BorderStroke(1.dp, TirangaSaffron.copy(alpha = 0.5f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "FSSAI DART Home-Test Lab: Verify Milk, Paneer, Honey, Turmeric, Red Chili, Ghee, Tea Leaves & Sugar in 2 minutes using simple kitchen items.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextPrimary,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+                if (filteredKitchenTests.isEmpty()) {
+                    item { EmptyFilterCard("No FSSAI DART kitchen tests matched your search.") }
+                } else {
+                    items(filteredKitchenTests, key = { it.id }) { test ->
+                        KitchenAdulterationCard(test = test)
+                    }
                 }
             }
         }
 
         item { Spacer(modifier = Modifier.height(16.dp)) }
+    }
+}
+
+@Composable
+private fun KitchenAdulterationCard(test: KitchenAdulterationTest) {
+    TirangaGlassCard(accentBorderColor = AshokaChakraBlue.copy(alpha = 0.45f)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = test.itemName,
+                style = MaterialTheme.typography.titleMedium,
+                color = TirangaSaffron,
+                modifier = Modifier.weight(1f)
+            )
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = AshokaNavyDeep,
+                border = BorderStroke(1.dp, AshokaChakraBlue.copy(alpha = 0.5f))
+            ) {
+                Text(
+                    text = test.sourceRef,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = AshokaChakraBlue,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = "Detects: ${test.commonAdulterant}",
+            style = MaterialTheme.typography.labelMedium,
+            color = VerdictYellow
+        )
+        Text(
+            text = "Tools Needed: ${test.toolsNeeded}",
+            style = MaterialTheme.typography.bodySmall,
+            color = TextSecondary
+        )
+
+        Spacer(modifier = Modifier.height(10.dp))
+        test.steps.forEachIndexed { idx, step ->
+            Row(
+                modifier = Modifier.padding(vertical = 3.dp),
+                verticalAlignment = Alignment.Top
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(20.dp)
+                        .clip(CircleShape)
+                        .background(AshokaNavyDeep)
+                        .border(1.dp, AshokaChakraBlue, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "${idx + 1}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = AshokaChakraBlue
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = step,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextPrimary
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // Pure Outcome
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = VerdictGreenSoft,
+            border = BorderStroke(1.dp, VerdictGreen.copy(alpha = 0.5f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(modifier = Modifier.padding(10.dp), verticalAlignment = Alignment.Top) {
+                Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = VerdictGreen, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "PURE: ${test.pureOutcome}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextPrimary
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        // Adulterated Outcome
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = VerdictRedSoft,
+            border = BorderStroke(1.dp, VerdictRed.copy(alpha = 0.5f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(modifier = Modifier.padding(10.dp), verticalAlignment = Alignment.Top) {
+                Icon(Icons.Rounded.Dangerous, contentDescription = null, tint = VerdictRed, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "ADULTERATED: ${test.adulteratedOutcome}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextPrimary
+                )
+            }
+        }
     }
 }
 
@@ -290,7 +445,9 @@ private fun SubTabPill(
         border = if (selected) BorderStroke(1.dp, TirangaSaffron.copy(alpha = 0.7f)) else null
     ) {
         Row(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
@@ -298,12 +455,12 @@ private fun SubTabPill(
                 imageVector = icon,
                 contentDescription = null,
                 tint = if (selected) TirangaSaffron else TextSecondary,
-                modifier = Modifier.size(18.dp)
+                modifier = Modifier.size(16.dp)
             )
-            Spacer(modifier = Modifier.width(6.dp))
+            Spacer(modifier = Modifier.width(4.dp))
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                 color = if (selected) TirangaSaffron else TextSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
